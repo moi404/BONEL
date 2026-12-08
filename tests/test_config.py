@@ -36,3 +36,21 @@ def test_security_defaults(monkeypatch):
 
     assert config.api_key is None
     assert config.min_scan_interval == 2.0
+
+
+def test_native_engine_defaults(monkeypatch):
+    for name in (
+        "BONEL_CONNECT_TIMEOUT",
+        "BONEL_BANNER_TIMEOUT",
+        "BONEL_MAX_CONCURRENCY",
+        "BONEL_SERVICE_DETECTION",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    config = Settings(_env_file=None)
+
+    assert config.connect_timeout == 0.8
+    assert config.banner_timeout == 1.5
+    assert config.max_concurrency == 300
+    assert config.service_detection is True
+    assert not hasattr(config, "nmap_path")

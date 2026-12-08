@@ -31,7 +31,13 @@ class Settings(BaseSettings):
     # Scan
     default_target: str = "127.0.0.1"
     scan_timeout: int = 300
-    nmap_path: str = "nmap"
+    connect_timeout: float = 0.8
+    banner_timeout: float = 1.5
+    max_concurrency: int = 300
+    host_concurrency: int = 4
+    service_detection: bool = True
+    discovery_timeout: float = 0.6
+    discovery_concurrency: int = 128
 
     # Database (SQLite for the MVP; PostgreSQL remains supported)
     database_url: str = "sqlite:///./data/bonel.db"

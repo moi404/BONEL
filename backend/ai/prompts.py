@@ -27,7 +27,7 @@ Rules:
 
 def build_user_prompt(scan_result: ScanResult) -> str:
     """Build the user prompt from a typed BONEL scan result."""
-    # Keep prompt focused: include key fields, not raw XML.
+    # Keep the prompt focused: include key fields, not raw probe data.
     import json
 
     compact = scan_result.model_dump(include={"target", "profile", "summary", "hosts"})

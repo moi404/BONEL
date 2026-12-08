@@ -9,15 +9,19 @@ security data, persisted locally and exposed through a CLI and an HTTP API.
 
 ```text
 Target (authorized)
-   -> Discovery (nmap -sn)                    backend/core/discovery.py
-   -> Port/Service Scan (nmap -sV)            backend/core/scanner.py
-   -> XML Parser (typed models)               backend/core/nmap_parser.py
-   -> ScanResult (Pydantic)                   backend/models.py
-   -> JSON artifact (atomic write)            backend/utils/io.py
-   -> AI Analysis (Ollama / Qwen3, optional)  backend/ai/analyzer.py
-   -> PDF Report (optional)                   backend/core/report_engine.py
-   -> SQLite persistence                      backend/database/
+   -> Target resolution (IP/CIDR/hostname)   backend/core/targets.py
+   -> Discovery (native TCP probes)          backend/core/discovery.py
+   -> Port scan (asyncio TCP connect)        backend/core/engine.py
+   -> Service fingerprinting (banners)       backend/core/fingerprint.py
+   -> ScanResult (Pydantic)                  backend/models.py
+   -> JSON artifact (atomic write)           backend/utils/io.py
+   -> AI Analysis (Ollama / Qwen3, optional) backend/ai/analyzer.py
+   -> PDF Report (optional)                  backend/core/report_engine.py
+   -> SQLite persistence                     backend/database/
 ```
+
+No external scanner binary is invoked. The engine is pure Python and uses
+non-privileged TCP connect probes, so it does not require root.
 
 ## Components
 
@@ -25,15 +29,21 @@ Target (authorized)
 |---|---|---|
 | Entry point | `bonel.py` | Argument parsing and dispatch only |
 | CLI | `backend/cli/` | Banner, Rich display, command handlers |
-| Core | `backend/core/scanner.py` | Scan orchestration |
-| Core | `backend/core/nmap_parser.py` | Pure nmap XML -> typed models |
-| Core | `backend/core/discovery.py` | Host discovery (`nmap -sn`) |
+| Core | `backend/core/scanner.py` | Scan orchestration, typed result assembly |
+| Core | `backend/core/targets.py` | IP/CIDR expansion, DNS resolution, ARP lookup |
+| Core | `backend/core/discovery.py` | Native TCP host discovery |
+| Core | `backend/core/engine.py` | Async port scanning and host orchestration |
+| Core | `backend/core/fingerprint.py` | Banner parsing, TLS and protocol probes |
+| Core | `backend/core/ports.py` | Profiles and port-spec parsing |
 | Core | `backend/core/report_engine.py` | PDF report generation |
 | Models | `backend/models.py` | `ScanResult`, `HostInfo`, `PortInfo`, `ServiceInfo`, ... |
 | AI | `backend/ai/` | Ollama client, prompts, analysis orchestration |
 | Persistence | `backend/database/` | SQLAlchemy models (`scans`, `hosts`, `services`), repositories, session |
 | API | `backend/api/` | Request/response schemas and `/scans` routes |
 | Utils | `backend/utils/` | Atomic IO, logging, target/port validation |
+
+`backend/core/nmap_parser.py` remains available as an optional legacy importer
+for existing Nmap XML files, but the BONEL pipeline never calls Nmap.
 
 ## Data Model
 
@@ -68,7 +78,7 @@ python bonel.py history [--limit N]
 
 ### HTTP API
 
-Synchronous MVP (a request blocks until nmap finishes):
+Synchronous MVP (a request blocks until the native engine finishes):
 
 - `GET /health`
 - `POST /scans`
@@ -98,4 +108,4 @@ Synchronous MVP (a request blocks until nmap finishes):
 - Structured AI findings validated by schema (Phase 4)
 - Risk scoring and remediation engine (Phases 5-6)
 - Asynchronous scan jobs and React dashboard (Phase 7)
-- Native scan engine, UDP, continuous monitoring (Phase 8)
+- UDP scanning, adaptive timing, OS fingerprinting and continuous monitoring (Phase 8)

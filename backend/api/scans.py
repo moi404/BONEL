@@ -1,7 +1,7 @@
 """Scan endpoints for the BONEL API.
 
-Scans run synchronously for now (the request blocks until nmap finishes).
-A job queue can replace this later without changing the URL shape.
+Scans run synchronously for now (the request blocks until the native engine
+finishes). A job queue can replace this later without changing the URL shape.
 """
 
 from __future__ import annotations
@@ -111,7 +111,6 @@ def get_scan_detail(scan_id: int, db: Session = Depends(get_db)) -> dict:
         "ai_status": scan.ai_status,
         "artifacts": {
             "json": scan.json_path,
-            "xml": scan.xml_path,
             "report": scan.report_path,
         },
         "hosts": [

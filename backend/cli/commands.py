@@ -7,7 +7,6 @@ parses arguments and dispatches.
 from __future__ import annotations
 
 import argparse
-import shlex
 import sys
 
 from rich.prompt import Confirm
@@ -49,7 +48,7 @@ def run_scan_command(args: argparse.Namespace) -> int:
 
     manager = ScanManager()
 
-    # Dry run: show the exact commands, generate no network traffic.
+    # Dry run: describe the native plan, generate no network traffic.
     if args.dry_run:
         try:
             plan = manager.plan_scan(
@@ -61,9 +60,29 @@ def run_scan_command(args: argparse.Namespace) -> int:
             console.print(f"[red]Invalid scan plan:[/red] {exc}")
             return 1
 
-        console.print("[bold]Dry run[/bold] - commands that would be executed:")
-        for label, cmd in plan:
-            console.print(f"  [cyan]{label}[/cyan]: {shlex.join(cmd)}")
+        console.print("[bold]Dry run[/bold] - native scan plan (no network traffic):")
+        console.print(f"  [cyan]Target[/cyan]: {plan.target}")
+        if plan.resolved_hosts is None:
+            console.print("  [cyan]Hosts[/cyan]: hostname resolved at scan time")
+        else:
+            console.print(f"  [cyan]Hosts[/cyan]: {len(plan.resolved_hosts)}")
+        console.print(
+            "  [cyan]Discovery[/cyan]: TCP connect probes on ports "
+            + ", ".join(str(port) for port in plan.discovery_ports)
+        )
+        console.print(
+            f"  [cyan]Port scan[/cyan]: {plan.port_count} TCP ports "
+            f"({plan.ports_source})"
+        )
+        console.print(
+            "  [cyan]Service detection[/cyan]: "
+            + ("banners + protocol probes" if plan.service_detection else "disabled")
+        )
+        console.print(
+            f"  [cyan]Timeouts[/cyan]: connect {plan.connect_timeout}s, "
+            f"banner {plan.banner_timeout}s"
+        )
+        console.print(f"  [cyan]Concurrency[/cyan]: {plan.concurrency} probes")
         console.print("[dim]No network traffic was generated.[/dim]")
         return 0
 

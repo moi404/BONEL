@@ -8,6 +8,9 @@
 
 BONEL goes beyond traditional port scanning. It combines network discovery, service identification, vulnerability intelligence, risk assessment, and local AI analysis to help understand the security posture of an authorized network infrastructure.
 
+BONEL ships its **own native scanner** (Python + asyncio). It does not invoke
+Nmap or depend on any external scanning binary.
+
 ---
 
 ## Vision
@@ -31,13 +34,13 @@ Traditional scanners tell you *what is open*. BONEL aims to explain *what it mea
 The first milestone is a working end-to-end pipeline:
 
 ```text
-Network Discovery -> Nmap Scan -> XML Parser -> JSON Data -> Ollama/Qwen3 Analysis -> PDF Report
+Network Discovery -> Native TCP Engine -> Service Fingerprinting -> JSON Data -> Ollama/Qwen3 Analysis -> PDF Report
 ```
 
 ### MVP Features
-- Discover hosts on an authorized target
-- Scan ports and detect services
-- Parse and normalize scan results to JSON
+- Discover hosts on an authorized target (native TCP discovery)
+- Scan TCP ports with asyncio and detect services from banners
+- Normalize typed results to JSON
 - Analyze results with a local Ollama model
 - Generate a PDF report
 
@@ -48,7 +51,7 @@ BONEL/
 ├── backend/
 │   ├── api/                # FastAPI schemas and /scans routes
 │   ├── cli/                # Banner, Rich display and command handlers
-│   ├── core/               # Discovery, nmap parser, scanner, reporting
+│   ├── core/               # Native engine, discovery, fingerprinting, reporting
 │   ├── ai/                 # Ollama client, prompts, analyzer, validation
 │   ├── database/           # SQLAlchemy models, connection, repositories
 │   ├── utils/              # Atomic IO, logging, validation
@@ -72,14 +75,15 @@ BONEL/
 ## Requirements
 
 - Python 3.10+
-- [Nmap](https://nmap.org/) installed and available in `PATH`
 - (Optional for AI analysis) [Ollama](https://ollama.com/) running locally with a model (e.g. `qwen3:8b`)
 - Linux recommended (Kali/Ubuntu) for full network scanning capabilities
 
+No Nmap installation is required: the scanner is implemented in Python.
+
 Dependency sets:
-- `requirements.txt` — MVP runtime (scan, JSON, AI client, PDF, terminal UI)
+- `requirements.txt` — MVP runtime (native scanner, JSON, AI client, PDF, terminal UI)
 - `requirements-dev.txt` — tests and linting (`pytest`, `ruff`)
-- `requirements-web.txt` — web API and persistence (FastAPI, SQLAlchemy, PostgreSQL)
+- `requirements-web.txt` — web API extras (FastAPI, PostgreSQL driver)
 
 ## Quick Start
 
@@ -126,9 +130,22 @@ python bonel.py history --limit 10
 # Non-interactive/scripted scan: explicit authorization required
 python bonel.py scan --target 192.168.1.10 --i-have-authorization
 
-# Dry run: print the nmap commands without generating traffic
+# Dry run: show the native scan plan without generating traffic
 python bonel.py scan --target 192.168.1.10 --dry-run
 ```
+
+### Native engine profiles
+
+| Profile | TCP ports | Typical use |
+|---|---|---|
+| `quick` | 96 curated common ports | Fast triage |
+| `standard` | 1–1024 + common high ports | Default audit |
+| `deep` | 1–65535 | Full TCP sweep (slower) |
+
+Use `--ports 22,80,8000-8100` to override the profile. The engine performs
+non-privileged TCP connect scans, so it does not need root. UDP, SYN/stealth
+scans and raw-packet OS fingerprinting are not part of the MVP; the OS field is
+only filled when a service banner provides a clear hint.
 
 > ⚠️ **Legal & Ethical Notice:** BONEL must only be used against networks and systems you own or have explicit written permission to test. Unauthorized scanning may be illegal.
 
@@ -143,14 +160,20 @@ prefix; copy `.env.example` to `.env` and adjust values.
 | `BONEL_ENV` | `development` | Environment label |
 | `BONEL_DEBUG` | `true` | Debug flag |
 | `BONEL_DEFAULT_TARGET` | `127.0.0.1` | Default target (reserved) |
-| `BONEL_SCAN_TIMEOUT` | `300` | Maximum nmap duration (seconds) |
-| `BONEL_NMAP_PATH` | `nmap` | nmap binary name or path |
+| `BONEL_SCAN_TIMEOUT` | `300` | Maximum scan duration (seconds) |
+| `BONEL_CONNECT_TIMEOUT` | `0.8` | TCP connect timeout per port (seconds) |
+| `BONEL_BANNER_TIMEOUT` | `1.5` | Service banner read timeout (seconds) |
+| `BONEL_MAX_CONCURRENCY` | `300` | Concurrent port probes |
+| `BONEL_HOST_CONCURRENCY` | `4` | Hosts scanned in parallel |
+| `BONEL_SERVICE_DETECTION` | `true` | Enable banner and protocol probing |
+| `BONEL_DISCOVERY_TIMEOUT` | `0.6` | Host discovery probe timeout (seconds) |
+| `BONEL_DISCOVERY_CONCURRENCY` | `128` | Concurrent discovery probes |
 | `BONEL_DATABASE_URL` | `sqlite:///./data/bonel.db` | Database URL (relative SQLite paths resolve from the project root) |
 | `BONEL_OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama endpoint |
 | `BONEL_OLLAMA_MODEL` | `qwen3:8b` | Local model used for analysis |
 | `BONEL_OLLAMA_TIMEOUT` | `120` | AI request timeout (seconds) |
 | `BONEL_REPORTS_DIR` | `./data/reports` | PDF output directory |
-| `BONEL_SCANS_DIR` | `./data/scans` | JSON/XML output directory |
+| `BONEL_SCANS_DIR` | `./data/scans` | JSON output directory |
 | `BONEL_API_HOST` | `0.0.0.0` | API bind host |
 | `BONEL_API_PORT` | `8000` | API port |
 | `BONEL_API_KEY` | *(empty)* | Required for all `/scans` API routes |
@@ -166,7 +189,7 @@ Notes:
 
 - **Authorization gate (CLI)**: every real scan requires interactive confirmation.
   Scripts must pass `--i-have-authorization`; non-interactive runs without it are refused.
-- **Dry run**: `--dry-run` prints the exact nmap commands without network traffic.
+- **Dry run**: `--dry-run` prints the native scan plan without network traffic.
 - **API authentication**: all `/scans` routes require the `X-API-Key` header.
   If `BONEL_API_KEY` is not set, the API fails closed (HTTP 503) rather than
   exposing an unauthenticated scanner. `/health` stays public.
@@ -208,7 +231,7 @@ Interactive docs: <http://localhost:8000/docs>
 
 ## Roadmap
 
-- [x] Phase 1 — BONEL Core (discovery, Nmap integration, XML->JSON, SQLite history)
+- [x] Phase 1 — BONEL Core (native TCP engine, discovery, fingerprinting, SQLite history)
 - [ ] Phase 2 — Service Intelligence
 - [ ] Phase 3 — Vulnerability Intelligence (NVD/CVE/OSV/CISA KEV)
 - [ ] Phase 4 — BONEL AI (Ollama/Qwen3 structured analysis)

@@ -29,7 +29,7 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument("--output", default=None, help="Output base name (without extension)")
     scan.add_argument("--no-ai", action="store_true", help="Skip AI analysis")
     scan.add_argument("--no-report", action="store_true", help="Skip PDF report generation")
-    scan.add_argument("--ports", default=None, help="Port spec for nmap (e.g. 22,80,443 or 1-1024)")
+    scan.add_argument("--ports", default=None, help="Port spec for the native scanner (e.g. 22,80,443 or 1-1024)")
     scan.add_argument(
         "--i-have-authorization",
         action="store_true",
@@ -38,7 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument(
         "--dry-run",
         action="store_true",
-        help="Print the nmap commands that would run, without scanning",
+        help="Print the native scan plan without scanning",
     )
 
     history = subparsers.add_parser("history", help="List recent scans stored in the local database")

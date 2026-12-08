@@ -27,7 +27,7 @@ class ScriptResult(BaseModel):
 
 
 class ServiceInfo(BaseModel):
-    """Service fingerprint reported by nmap (``-sV``)."""
+    """Service fingerprint observed by the native BONEL engine."""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -124,7 +124,6 @@ class Artifacts(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     json_path: str | None = None
-    xml_path: str | None = None
     report_path: str | None = None
     report_error: str | None = None
 
@@ -140,7 +139,7 @@ class AiAnalysis(BaseModel):
 
 
 class ParsedScan(BaseModel):
-    """Result of parsing nmap XML, before BONEL metadata is attached."""
+    """Result of the optional legacy Nmap XML importer."""
 
     scan_info: ScanInfo = Field(default_factory=ScanInfo)
     summary: ScanSummary = Field(default_factory=ScanSummary)

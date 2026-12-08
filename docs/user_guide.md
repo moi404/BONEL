@@ -18,19 +18,21 @@ non-interactive sessions, pass the flag yourself:
 python bonel.py scan --target 192.168.1.10 --i-have-authorization
 ```
 
-To preview the nmap commands without any network traffic:
+To preview the native scan plan without any network traffic:
 
 ```bash
 python bonel.py scan --target 192.168.1.10 --dry-run
 ```
 
 What a real scan does:
-1. Validates the target
-2. Discovers hosts (best effort)
-3. Runs an Nmap scan
-4. Parses Nmap XML into normalized JSON
+1. Validates and resolves the target
+2. Discovers live hosts with native TCP probes (best effort)
+3. Scans TCP ports with the built-in asyncio engine
+4. Fingerprints services from banners (SSH, HTTP, FTP, MySQL, Redis, TLS, ...)
 5. Sends structured results to Ollama for analysis (unless `--no-ai`)
 6. Generates a PDF report (unless `--no-report`)
+
+No external scanner is executed and no root privileges are required.
 
 ## Options
 
@@ -40,7 +42,7 @@ What a real scan does:
 - `--no-ai` : skip AI analysis
 - `--no-report` : skip PDF report generation
 - `--i-have-authorization` : explicit authorization (required for non-interactive runs)
-- `--dry-run` : print nmap commands without scanning
+- `--dry-run` : print the native scan plan without scanning
 
 ## Examples
 
@@ -58,7 +60,6 @@ python bonel.py scan --target 192.168.1.10 --ports 22,80,443,3306 --no-ai
 ## Outputs
 
 - JSON: `data/scans/<name>.json`
-- Raw Nmap XML: `data/scans/<name>.xml`
 - PDF report: `data/reports/<name>.pdf`
 - SQLite database: `data/bonel.db` (created automatically)
 - Logs: `logs/bonel.log`
@@ -107,8 +108,24 @@ on an isolated lab where repeated scans are intentional.
 ## Target Notes
 
 IP addresses and CIDR ranges are preferred because they define an explicit
-scope. If you pass a hostname, nmap resolves it and may scan several addresses;
-BONEL logs a warning in that case.
+scope. If you pass a hostname, the system resolver may return several
+addresses; BONEL logs a warning and scans them all.
+
+## Native Engine Notes
+
+- **Profiles**: `quick` (96 common ports), `standard` (1–1024 + common high
+  ports), `deep` (all 65535 TCP ports). Override with `--ports`.
+- **Scan type**: TCP connect scan. It is reliable and works without root, but
+  it is not a SYN/stealth scan.
+- **Discovery**: TCP probes on a few common ports. A host behind a strict
+  packet filter may be reported as down even if it is reachable on another
+  port; scanning its IP directly still works.
+- **Service detection**: passive banners plus a few read-only protocol probes
+  (HTTP HEAD, Redis PING/INFO, memcached version). Unknown services are named
+  from the IANA port registry with a low confidence (`port-guess`).
+- **OS field**: only inferred from clear banner hints, never claimed with
+  nmap-style accuracy.
+- **UDP**: not implemented in the MVP.
 
 ## Interpreting Results
 

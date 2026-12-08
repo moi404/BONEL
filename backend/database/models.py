@@ -37,7 +37,6 @@ class Scan(Base):
     ai_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     json_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
-    xml_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
     report_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)

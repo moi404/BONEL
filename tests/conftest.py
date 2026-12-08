@@ -28,7 +28,6 @@ def sample_scan_result() -> ScanResult:
         ),
         artifacts=Artifacts(
             json_path="/tmp/bonel_scan.json",
-            xml_path="/tmp/bonel_scan.xml",
             report_path="/tmp/bonel_scan.pdf",
         ),
         hosts=[

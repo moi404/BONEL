@@ -25,7 +25,6 @@ def save_scan(session: Session, result: ScanResult) -> Scan:
         open_services=result.summary.open_services,
         ai_status=result.ai_analysis.status if result.ai_analysis else None,
         json_path=result.artifacts.json_path,
-        xml_path=result.artifacts.xml_path,
         report_path=result.artifacts.report_path,
     )
 

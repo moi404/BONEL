@@ -1,7 +1,8 @@
-"""Nmap XML parser.
+"""Optional legacy Nmap XML importer.
 
-Transforms ``nmap -oX`` output into typed BONEL models (``ParsedScan``).
-No subprocess logic lives here: this module is pure and easy to test.
+BONEL's own engine never invokes Nmap (see ``backend/core/engine.py``). This
+pure parser is kept so existing ``nmap -oX`` files can still be imported into
+typed BONEL models.
 """
 
 from __future__ import annotations

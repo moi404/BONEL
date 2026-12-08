@@ -1,9 +1,9 @@
 """Scan orchestration for BONEL.
 
 This module is the BONEL Core MVP:
-- runs discovery (for CIDR targets)
-- runs nmap scan
-- delegates XML parsing to ``backend.core.nmap_parser``
+- resolves and discovers targets with the native TCP engine
+- scans TCP ports with asyncio (no nmap, no subprocess)
+- fingerprints services from protocol banners
 - optionally calls AI analysis
 - optionally generates a PDF report
 - optionally persists results (SQLite by default)
@@ -11,27 +11,52 @@ This module is the BONEL Core MVP:
 
 from __future__ import annotations
 
-import shutil
-import subprocess
+import asyncio
+import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from backend.config import settings
-from backend.core.discovery import build_discovery_command, discover_hosts
-from backend.core.nmap_parser import parse_nmap_xml
+from backend.core.discovery import DISCOVERY_PORTS, discover_resolved
+from backend.core.engine import scan_hosts
+from backend.core.ports import ports_for_profile
+from backend.core.targets import is_network, resolve_targets
 from backend.core.throttle import check_rate_limit, record_scan
-from backend.models import AiAnalysis, DiscoveryResult, ScanResult
-from backend.utils.io import atomic_write_json, atomic_write_text
+from backend.models import (
+    APP_VERSION,
+    AiAnalysis,
+    DiscoveryHost,
+    DiscoveryResult,
+    HostInfo,
+    ScanInfo,
+    ScanResult,
+    ScanSummary,
+)
+from backend.utils.io import atomic_write_json
 from backend.utils.logger import setup_logger
 from backend.utils.validators import is_ip_or_network, validate_port_spec, validate_target
 
 logger = setup_logger()
 
 
-PROFILE_ARGS: dict[str, list[str]] = {
-    "quick": ["-T4", "-F"],
-    "standard": ["-T4", "-sV", "--top-ports", "1000"],
-    "deep": ["-T4", "-sV", "-sC", "-p-"],
-}
+@dataclass(frozen=True)
+class ScanPlan:
+    """What a real scan would do, without generating any traffic."""
+
+    target: str
+    profile: str
+    ports: tuple[int, ...]
+    ports_source: str
+    resolved_hosts: tuple[str, ...] | None
+    connect_timeout: float
+    banner_timeout: float
+    concurrency: int
+    service_detection: bool
+    discovery_ports: tuple[int, ...] = DISCOVERY_PORTS
+
+    @property
+    def port_count(self) -> int:
+        return len(self.ports)
 
 
 def _utc_now() -> str:
@@ -48,48 +73,13 @@ def _safe_name(value: str) -> str:
     return "".join(keep).strip("_") or "scan"
 
 
-def build_nmap_command(
-    target: str,
-    profile: str = "standard",
-    ports: str | None = None,
-    nmap_path: str = "nmap",
-) -> list[str]:
-    """Build the nmap scan command (no execution)."""
-    if profile not in PROFILE_ARGS:
-        raise ValueError(
-            f"Unknown scan profile '{profile}'. "
-            f"Choose one of: {', '.join(sorted(PROFILE_ARGS))}."
-        )
-    cmd = [nmap_path, *PROFILE_ARGS[profile]]
-    if ports:
-        cmd += ["-p", ports]
-    cmd += ["-oX", "-", target]
-    return cmd
-
-
-def _run_nmap_scan(
-    target: str,
-    profile: str = "standard",
-    ports: str | None = None,
-    nmap_path: str = "nmap",
-    timeout: int = 300,
-) -> str:
-    cmd = build_nmap_command(target, profile=profile, ports=ports, nmap_path=nmap_path)
-
-    logger.info("Running nmap scan: %s", " ".join(cmd))
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
-    if proc.returncode not in (0, 1):
-        err = (proc.stderr or proc.stdout or "").strip()
-        raise RuntimeError(f"nmap scan failed: {err}")
-    return proc.stdout
-
-
 def _persist(result: ScanResult) -> None:
     """Store the scan in the local database (best effort)."""
     try:
-        from backend.database.connection import SessionLocal
+        from backend.database.connection import SessionLocal, init_db
         from backend.database.repositories import save_scan
 
+        init_db()
         with SessionLocal() as session:
             record = save_scan(session, result)
             result.scan_id = record.id
@@ -100,33 +90,49 @@ def _persist(result: ScanResult) -> None:
         logger.warning("Persistence failed: %s", exc)
 
 
-class ScanManager:
-    """Orchestrates a BONEL scan."""
+def build_scan_plan(
+    target: str,
+    profile: str = "standard",
+    ports: str | None = None,
+    *,
+    resolve_hostnames: bool = False,
+) -> ScanPlan:
+    """Validate a scan and describe it without touching the network."""
+    safe_target = validate_target(target)
+    safe_ports = validate_port_spec(ports)
+    port_list = ports_for_profile(profile, safe_ports)
 
-    def __init__(self, nmap_path: str | None = None):
-        self.nmap_path = nmap_path or settings.nmap_path
+    resolved: tuple[str, ...] | None = None
+    if is_ip_or_network(safe_target):
+        resolved = tuple(resolve_targets(safe_target))
+    elif resolve_hostnames:
+        resolved = tuple(resolve_targets(safe_target))
+
+    source = f"custom ports ({safe_ports})" if safe_ports else f"{profile} profile"
+    return ScanPlan(
+        target=safe_target,
+        profile=profile,
+        ports=tuple(port_list),
+        ports_source=source,
+        resolved_hosts=resolved,
+        connect_timeout=settings.connect_timeout,
+        banner_timeout=settings.banner_timeout,
+        concurrency=settings.max_concurrency,
+        service_detection=settings.service_detection,
+    )
+
+
+class ScanManager:
+    """Orchestrates a native BONEL scan."""
 
     def plan_scan(
         self,
         target: str,
         profile: str = "standard",
         ports: str | None = None,
-    ) -> list[tuple[str, list[str]]]:
-        """Return the commands a real scan would execute (dry-run)."""
-        safe_target = validate_target(target)
-        safe_ports = validate_port_spec(ports)
-        return [
-            ("discovery", build_discovery_command(safe_target, self.nmap_path)),
-            (
-                "scan",
-                build_nmap_command(
-                    safe_target,
-                    profile=profile,
-                    ports=safe_ports,
-                    nmap_path=self.nmap_path,
-                ),
-            ),
-        ]
+    ) -> ScanPlan:
+        """Return the native scan plan (dry-run; no network traffic)."""
+        return build_scan_plan(target, profile, ports)
 
     def run_scan(
         self,
@@ -141,23 +147,15 @@ class ScanManager:
     ) -> ScanResult:
         safe_target = validate_target(target)
         safe_ports = validate_port_spec(ports)
+        port_list = ports_for_profile(profile, safe_ports)
+        resolved = resolve_targets(safe_target)
 
-        if profile not in PROFILE_ARGS:
-            raise ValueError(
-                f"Unknown scan profile '{profile}'. "
-                f"Choose one of: {', '.join(sorted(PROFILE_ARGS))}."
-            )
-
-        if not is_ip_or_network(safe_target):
+        if not is_ip_or_network(safe_target) and len(resolved) > 1:
             logger.warning(
-                "Target '%s' is a hostname; nmap will resolve it and may scan "
-                "several IP addresses. Prefer an explicit IP/CIDR to control scope.",
+                "Hostname '%s' resolved to %d addresses; all of them will be scanned. "
+                "Use an explicit IP/CIDR to control scope.",
                 safe_target,
-            )
-
-        if shutil.which(self.nmap_path) is None:
-            raise RuntimeError(
-                f"nmap not found ('{self.nmap_path}'). Install nmap and ensure it is in PATH."
+                len(resolved),
             )
 
         if respect_rate_limit:
@@ -165,51 +163,126 @@ class ScanManager:
             record_scan(settings.throttle_path)
 
         started_at = _utc_now()
+        start_epoch = time.time()
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         base_name = _safe_name(output_name or f"scan_{safe_target}_{timestamp}")
+        cidr_mode = is_network(safe_target)
 
-        # 1) Discovery (best effort; useful for CIDR)
-        discovery: DiscoveryResult
-        try:
-            discovery = discover_hosts(safe_target, nmap_path=self.nmap_path, timeout=120)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Discovery step failed (continuing with scan): %s", exc)
-            discovery = DiscoveryResult(target=safe_target, error=str(exc))
-
-        # 2) Nmap scan + typed parsing
-        xml_text = _run_nmap_scan(
-            safe_target,
-            profile=profile,
-            ports=safe_ports,
-            nmap_path=self.nmap_path,
-            timeout=settings.scan_timeout,
+        logger.info(
+            "Native scan: %d host(s), %d TCP port(s), concurrency=%d",
+            len(resolved),
+            len(port_list),
+            settings.max_concurrency,
         )
-        parsed = parse_nmap_xml(xml_text)
 
-        # 3) Assemble the typed result
+        async def orchestrate() -> tuple[DiscoveryResult, list[HostInfo]]:
+            try:
+                discovery = await discover_resolved(
+                    safe_target,
+                    resolved,
+                    timeout=settings.discovery_timeout,
+                    concurrency=settings.discovery_concurrency,
+                )
+            except Exception as exc:  # noqa: BLE001 - discovery is best effort
+                logger.warning("Discovery step failed: %s", exc)
+                discovery = DiscoveryResult(target=safe_target, error=str(exc))
+
+            if cidr_mode:
+                scan_ips = [host.ip for host in discovery.hosts]
+            else:
+                scan_ips = resolved
+
+            if not scan_ips:
+                return discovery, []
+
+            up_ips = {host.ip for host in discovery.hosts}
+            hostnames = {host.ip: host.hostname for host in discovery.hosts}
+            hosts = await scan_hosts(
+                scan_ips,
+                port_list,
+                connect_timeout=settings.connect_timeout,
+                banner_timeout=settings.banner_timeout,
+                concurrency=settings.max_concurrency,
+                service_detection=settings.service_detection,
+                up_ips=up_ips,
+                hostnames=hostnames,
+                host_concurrency=settings.host_concurrency,
+            )
+            return discovery, hosts
+
+        try:
+            discovery, hosts = asyncio.run(
+                asyncio.wait_for(orchestrate(), timeout=settings.scan_timeout)
+            )
+        except asyncio.TimeoutError as exc:
+            raise RuntimeError(
+                f"Scan timed out after {settings.scan_timeout}s. "
+                "Reduce the port range or raise BONEL_SCAN_TIMEOUT."
+            ) from exc
+
+        # A host can be proven up by the scan even when discovery missed it
+        # (for example when only a non-standard port is reachable).
+        known_ips = {host.ip for host in discovery.hosts}
+        for host in hosts:
+            if host.status == "up" and host.ip and host.ip not in known_ips:
+                discovery.hosts.append(
+                    DiscoveryHost(
+                        ip=host.ip,
+                        hostname=host.hostname,
+                        mac=host.mac,
+                        vendor=host.vendor,
+                        status="up",
+                    )
+                )
+                known_ips.add(host.ip)
+        discovery.hosts_up = len(discovery.hosts)
+        discovery.hosts.sort(key=lambda item: item.ip)
+
+        hosts_up = sum(1 for host in hosts if host.status == "up")
+        open_services = sum(len(host.open_ports) for host in hosts)
+        summary = ScanSummary(
+            hosts_up=hosts_up,
+            hosts_down=max(0, len(resolved) - hosts_up),
+            hosts_total=len(resolved),
+            open_services=open_services,
+        )
+        scan_args = f"bonel scan --target {safe_target} --profile {profile}"
+        if safe_ports:
+            scan_args += f" --ports {safe_ports}"
+
         result = ScanResult(
+            scan_id=None,
             target=safe_target,
             profile=profile,
             ports=safe_ports,
             started_at=started_at,
             finished_at=_utc_now(),
             discovery=discovery,
-            scan_info=parsed.scan_info,
-            summary=parsed.summary,
-            hosts=parsed.hosts,
+            scan_info=ScanInfo(
+                scanner="bonel-native",
+                version=APP_VERSION,
+                args=scan_args,
+                start=str(int(start_epoch)),
+                startstr=started_at,
+            ),
+            summary=summary,
+            hosts=hosts,
         )
 
-        # 4) Save XML + first JSON snapshot atomically
+        logger.info(
+            "Scan finished: %d host(s) up, %d open service(s)",
+            summary.hosts_up,
+            summary.open_services,
+        )
+
+        # Save the first JSON snapshot before optional AI/report steps.
         scans_dir = settings.scans_path
         json_path = scans_dir / f"{base_name}.json"
-        xml_path = scans_dir / f"{base_name}.xml"
-        atomic_write_text(xml_path, xml_text)
         result.artifacts.json_path = str(json_path)
-        result.artifacts.xml_path = str(xml_path)
         atomic_write_json(json_path, result.model_dump())
         logger.info("Scan JSON saved to %s", json_path)
 
-        # 5) AI analysis (optional)
+        # AI analysis (optional)
         if run_ai:
             try:
                 from backend.ai.analyzer import analyze_scan
@@ -231,7 +304,7 @@ class ScanManager:
                 )
             atomic_write_json(json_path, result.model_dump())
 
-        # 6) Report (optional; skipped cleanly when reportlab is missing)
+        # Report (optional; skipped cleanly when reportlab is missing)
         if generate_report:
             try:
                 from backend.core.report_engine import generate_pdf_report
@@ -242,7 +315,7 @@ class ScanManager:
                 logger.warning("Report generation failed: %s", exc)
                 result.artifacts.report_error = str(exc)
 
-        # 7) Persistence (best effort)
+        # Persistence (best effort)
         if persist:
             _persist(result)
 

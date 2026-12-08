@@ -29,10 +29,10 @@ def validate_target(target: str) -> str:
 
     Returns the cleaned target string or raises ValueError.
 
-    Hostnames are allowed and left to nmap for DNS resolution: nmap may resolve
-    a name to several addresses, so the scan can cover more than one host. BONEL
-    logs a warning in that case (see ``ScanManager.run_scan``). IP/CIDR input is
-    preferred when the exact scope must be controlled.
+    Hostnames are allowed and resolved with the system resolver. A name may
+    resolve to several addresses, so the scan can cover more than one host.
+    BONEL logs a warning in that case (see ``ScanManager.run_scan``). IP/CIDR
+    input is preferred when the exact scope must be controlled.
     """
     value = (target or "").strip()
     if not value:
@@ -70,7 +70,7 @@ def validate_target(target: str) -> str:
 
 
 def validate_port_spec(ports: str | None) -> str | None:
-    """Validate an nmap port specification."""
+    """Validate a BONEL TCP port specification."""
     if ports is None:
         return None
     value = ports.strip()

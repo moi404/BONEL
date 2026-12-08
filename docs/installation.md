@@ -4,15 +4,16 @@
 
 - Linux (recommended: Kali/Ubuntu)
 - Python 3.10+
-- Nmap installed (`nmap` in PATH)
 - (Optional, for AI analysis) Ollama installed and running
+
+BONEL uses its own Python/asyncio TCP engine: no Nmap installation is needed.
 
 ## 1. System dependencies
 
 ### Debian / Ubuntu / Kali
 ```bash
 sudo apt update
-sudo apt install -y python3 python3-venv python3-pip nmap
+sudo apt install -y python3 python3-venv python3-pip
 ```
 
 ### Ollama (optional for `--no-ai` mode)
@@ -38,7 +39,7 @@ Optional dependency sets:
 
 ```bash
 pip install -r requirements-dev.txt   # pytest + ruff
-pip install -r requirements-web.txt   # FastAPI, SQLAlchemy, PostgreSQL (phase 7+)
+pip install -r requirements-web.txt   # FastAPI + PostgreSQL driver (phase 7+)
 ```
 
 > `reportlab` is part of the MVP requirements, but BONEL degrades gracefully:
@@ -54,7 +55,7 @@ pip install -r requirements-web.txt   # FastAPI, SQLAlchemy, PostgreSQL (phase 7
 ```bash
 python bonel.py --help
 python bonel.py history
-nmap --version
+python bonel.py scan --target 127.0.0.1 --profile quick --dry-run
 ```
 
 The SQLite database (`data/bonel.db`) and its tables are created automatically

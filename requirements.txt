@@ -1,5 +1,5 @@
 # BONEL MVP runtime dependencies
-# Scanning itself relies on the system `nmap` binary (not a Python package).
+# Scanning is implemented in Python (asyncio); no external scanner is required.
 
 # Settings / environment
 pydantic>=2.7.0
